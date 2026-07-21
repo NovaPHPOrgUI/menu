@@ -1,151 +1,145 @@
-// MDUI右键菜单组件 - 基于dropdown
+/**
+ * 右键菜单组件
+ * API: $.menu({ x, y, actions })
+ * actions: [{ text, icon?, action?, danger?, children? }]
+ */
 class ContextMenu {
     constructor() {
-        this.dropdown = null;
-        this.containerId = null;
+        this.$el = null;
         this.currentActions = null;
+        this._onDocDown = (e) => {
+            if (this.$el && !this.$el[0].contains(e.target)) {
+                this.hide();
+            }
+        };
+        this._onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                this.hide();
+            }
+        };
     }
 
     /**
-     * 显示MDUI下拉菜单
-     * @param {Object} options - {x, y, actions}
+     * @param {{x:number,y:number,actions:Array}} options
      */
     show(options) {
         this.hide();
         this.currentActions = options.actions;
-        const num = Math.floor(1000 + Math.random() * 9000);
-        this.containerId = "#contextMenuTrigger"+num
 
-        // 创建触发按钮和下拉菜单
-        const menuHtml = `
-            <div id="contextMenuTrigger${num}" class="contextMenuTrigger" style="position:fixed; left:${options.x}px; top:${options.y}px; width:1px; height:1px; opacity:1;">
-                <mdui-dropdown id="contextDropdown" trigger="manual" placement="bottom-start">
-                 <mdui-button slot="trigger" style="opacity: 0;width:1px; height:1px; "></mdui-button>
-                    <mdui-menu>
-                        ${this.buildMenuItems(options.actions)}
-                    </mdui-menu>
-                </mdui-dropdown>
-            </div>
-        `;
-        
-        $('body').append(menuHtml);
-        this.dropdown = $('#contextDropdown')[0];
-        
-        // 绑定菜单事件
+        this.$el = $(`<div class="context-menu">${this.buildMenuItems(options.actions)}</div>`);
+        this.$el.css({ left: `${options.x}px`, top: `${options.y}px` });
+        $('body').append(this.$el);
+
         this.bindMenuEvents();
-        
-        // 立即显示菜单
-        this.dropdown.open = true;
+        this.clampPosition();
+
+        // 延后绑定，避免触发菜单的那次点击立刻关掉
+        setTimeout(() => {
+            $(document).on('mousedown.contextmenu', this._onDocDown);
+            $(document).on('keydown.contextmenu', this._onKeyDown);
+        }, 0);
     }
 
-    /**
-     * 构建MDUI菜单项 - 支持dropdown嵌套
-     */
-    buildMenuItems(actions) {
+    buildMenuItems(actions, prefix = '') {
         let html = '';
-        
+
         actions.forEach((action, index) => {
+            const key = prefix === '' ? String(index) : `${prefix}-${index}`;
+
             if (action.children && action.children.length > 0) {
-                // 嵌套下拉菜单
                 html += `
-                    <mdui-dropdown trigger="hover" placement="right-start">
-                        <mdui-menu-item slot="trigger" icon="${action.icon || ''}" end-icon="keyboard_arrow_right">
-                            ${action.text}
-                        </mdui-menu-item>
-                        <mdui-menu>
-                            ${this.buildMenuItems(action.children)}
-                        </mdui-menu>
-                    </mdui-dropdown>
+                    <div class="context-menu-item has-children">
+                        ${action.icon ? `<mdui-icon name="${action.icon}"></mdui-icon>` : ''}
+                        <span class="context-menu-label">${action.text}</span>
+                        <mdui-icon name="keyboard_arrow_right" class="context-menu-arrow"></mdui-icon>
+                        <div class="context-menu">${this.buildMenuItems(action.children, key)}</div>
+                    </div>
                 `;
             } else {
-                // 普通菜单项
-                const dangerClass = action.danger ? ' class="danger-item"' : '';
-                const icon = action.icon ? `icon="${action.icon}"` : '';
-                
-                html += `<mdui-menu-item ${icon} data-action="${action.text}"${dangerClass}>${action.text}</mdui-menu-item>`;
+                const dangerClass = action.danger ? ' danger' : '';
+                html += `
+                    <div class="context-menu-item${dangerClass}" data-key="${key}">
+                        ${action.icon ? `<mdui-icon name="${action.icon}"></mdui-icon>` : ''}
+                        <span class="context-menu-label">${action.text}</span>
+                    </div>
+                `;
             }
-            
-            // 添加分隔线（在删除项前）
+
             if (index < actions.length - 1 && actions[index + 1].danger) {
-                html += '<mdui-divider></mdui-divider>';
+                html += '<div class="context-menu-divider"></div>';
             }
         });
-        
+
         return html;
     }
 
-    /**
-     * 绑定菜单事件
-     */
     bindMenuEvents() {
-        // 菜单项点击事件（使用事件委托）
-        $(this.containerId).on('click', 'mdui-menu-item[data-action]', (e) => {
-            const actionText = $(e.target).data('action');
-            const action = this.findAction(this.currentActions, actionText);
-            console.log(action,actionText)
+        this.$el.on('click', '[data-key]', (e) => {
+            e.stopPropagation();
+            const key = $(e.currentTarget).attr('data-key');
+            const action = this.findActionByKey(this.currentActions, key);
             if (action && action.action) {
                 action.action();
-                this.hide();
             }
+            this.hide();
         });
     }
 
+    findActionByKey(actions, key) {
+        const parts = String(key).split('-').map(Number);
+        let list = actions;
+        let action = null;
 
-    /**
-     * 查找动作对象
-     */
-    findAction(actions, text) {
-        for (const action of actions) {
-            if (action.text === text) return action;
-            if (action.children) {
-                const found = this.findAction(action.children, text);
-                if (found) return found;
+        for (const i of parts) {
+            action = list[i];
+            if (!action) {
+                return null;
             }
+            list = action.children || [];
         }
-        return null;
+
+        return action;
     }
 
-    /**
-     * 隐藏菜单
-     */
+    clampPosition() {
+        const el = this.$el[0];
+        const rect = el.getBoundingClientRect();
+        let left = parseFloat(el.style.left);
+        let top = parseFloat(el.style.top);
+
+        if (left + rect.width > window.innerWidth) {
+            left = Math.max(8, window.innerWidth - rect.width - 8);
+        }
+        if (top + rect.height > window.innerHeight) {
+            top = Math.max(8, window.innerHeight - rect.height - 8);
+        }
+        if (left < 0) {
+            left = 8;
+        }
+        if (top < 0) {
+            top = 8;
+        }
+
+        el.style.left = `${left}px`;
+        el.style.top = `${top}px`;
+    }
+
     hide() {
-        if (this.dropdown) {
-            this.dropdown.open = false;
+        $(document).off('.contextmenu');
+        if (this.$el) {
+            this.$el.remove();
+            this.$el = null;
         }
-
-        $(".contextMenuTrigger").remove();
+        this.currentActions = null;
     }
 
-    /**
-     * 销毁组件
-     */
     destroy() {
-        $(document).off('.contextmenu');
         this.hide();
     }
 }
 
-// 创建全局实例
 window.contextMenuInstance = new ContextMenu();
 
-// jQuery扩展 - 提供$.menu()方法
-$.menu = function(options) {
+$.menu = function (options) {
     window.contextMenuInstance.show(options);
 };
-
-// MDUI样式补充 - 危险操作样式
-const style = document.createElement('style');
-style.textContent = `
-#contextDropdown .danger-item {
-    color: rgb(var(--mdui-color-error)) !important;
-}
-
-#contextDropdown .danger-item mdui-icon {
-    color: rgb(var(--mdui-color-error)) !important;
-}
-`;
-
-if (!document.querySelector('style[data-context-menu-mdui]')) {
-    style.setAttribute('data-context-menu-mdui', 'true');
-    document.head.appendChild(style);
-}
