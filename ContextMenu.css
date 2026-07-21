@@ -3,12 +3,20 @@
 .context-menu {
     position: fixed;
     background: rgb(var(--mdui-color-surface-container-high));
-    border: 1px solid rgb(var(--mdui-color-outline));
     border-radius: 8px;
     box-shadow: var(--mdui-elevation-level2);
     z-index: 1000;
     min-width: 140px;
     padding: 4px 0;
+}
+
+/* 子菜单必须 absolute，不能继承根菜单的 fixed */
+.context-menu .context-menu {
+    position: absolute;
+    display: none;
+    left: 100%;
+    top: -4px;
+    z-index: 1;
 }
 
 .context-menu-item {
@@ -27,6 +35,10 @@
 
 .context-menu-item:hover {
     background: rgb(var(--mdui-color-surface-container));
+}
+
+.context-menu-item.has-children:hover > .context-menu {
+    display: block;
 }
 
 .context-menu-item mdui-icon {
@@ -56,16 +68,4 @@
     height: 1px;
     margin: 4px 0;
     background: rgb(var(--mdui-color-outline-variant));
-}
-
-/* 子菜单：相对父项展开 */
-.context-menu-item > .context-menu {
-    display: none;
-    left: 100%;
-    top: -4px;
-    margin-left: 2px;
-}
-
-.context-menu-item.has-children:hover > .context-menu {
-    display: block;
 }
