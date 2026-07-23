@@ -17,6 +17,8 @@
     left: 100%;
     top: -4px;
     z-index: 1;
+    /* 与父项重叠，避免 hover 空隙导致子菜单闪没 */
+    margin-left: -4px;
 }
 
 .context-menu-item {
