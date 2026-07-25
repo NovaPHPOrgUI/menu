@@ -5,7 +5,7 @@
     background: rgb(var(--mdui-color-surface-container-high));
     border-radius: 8px;
     box-shadow: var(--mdui-elevation-level2);
-    z-index: 1000;
+    z-index: 10000;
     min-width: 140px;
     padding: 4px 0;
 }

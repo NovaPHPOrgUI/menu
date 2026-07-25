@@ -1,29 +1,51 @@
 /**
- * 右键菜单组件
+ * 右键菜单
  * API: $.menu({ x, y, actions })
- * actions: [{ text, icon?, action?, danger?, children? }]
+ * actions: [{ text, icon?, action?, danger?, children?, divider? }]
  *
- * 用 mousedown 选中项（不是 click）：
- * mdui-icon 的 Shadow DOM 会让 document 的 contains(e.target) 误判为“点在外面”，
- * 菜单先被拆掉，click 永远到不了 action。
+ * 点击必须用 composedPath 找 [data-key]：
+ * mdui-icon 的 Shadow DOM 会让 jQuery 委托的 closest 匹配失败，表现为“点了没反应”。
  */
 class ContextMenu {
     constructor() {
         this.$el = null;
         this.currentActions = null;
-        this._onDocDown = (e) => {
+        this._onDocPointerDown = (e) => {
             if (!this.$el) return;
             if (this._eventInsideMenu(e)) return;
             this.hide();
         };
         this._onKeyDown = (e) => {
-            if (e.key === 'Escape') {
-                this.hide();
-            }
+            if (e.key === 'Escape') this.hide();
+        };
+        this._onItemPointerDown = (e) => {
+            if (e.button != null && e.button !== 0) return;
+
+            const itemEl = this._findDataKeyEl(e);
+            if (!itemEl) return;
+
+            e.preventDefault();
+            e.stopPropagation();
+
+            const key = itemEl.getAttribute('data-key');
+            const item = this.findActionByKey(this.currentActions, key);
+            const fn = item?.action;
+            this.hide();
+            // hide 清掉 DOM 后再执行，避免 action 里弹层被同步干扰
+            queueMicrotask(() => fn?.());
         };
     }
 
-    /** 点是否落在菜单内（含 mdui-icon Shadow DOM） */
+    /** @param {Event} e */
+    _findDataKeyEl(e) {
+        const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+        for (const n of path) {
+            if (n?.getAttribute && n.hasAttribute('data-key')) return n;
+        }
+        return e.target?.closest?.('[data-key]') || null;
+    }
+
+    /** 点是否落在菜单内（含 Shadow DOM） */
     _eventInsideMenu(e) {
         const root = this.$el?.[0];
         if (!root) return false;
@@ -38,20 +60,20 @@ class ContextMenu {
      */
     show(options) {
         this.hide();
-        this.currentActions = options.actions;
+        this.currentActions = options.actions || [];
 
-        this.$el = $(`<div class="context-menu">${this.buildMenuItems(options.actions)}</div>`);
+        this.$el = $(`<div class="context-menu">${this.buildMenuItems(this.currentActions)}</div>`);
         this.$el.css({ left: `${options.x}px`, top: `${options.y}px` });
         $('body').append(this.$el);
 
         this.bindMenuEvents();
         this.clampPosition();
 
-        // 延后绑定，避免打开菜单的那次按键立刻关掉
+        // 延后绑定关闭，避开打开菜单的那次指针手势
         setTimeout(() => {
-            $(document).on('mousedown.contextmenu', this._onDocDown);
-            $(document).on('keydown.contextmenu', this._onKeyDown);
-        }, 0);
+            document.addEventListener('pointerdown', this._onDocPointerDown, true);
+            document.addEventListener('keydown', this._onKeyDown, true);
+        }, 50);
     }
 
     buildMenuItems(actions, prefix = '') {
@@ -87,7 +109,6 @@ class ContextMenu {
                 `;
             }
 
-            // 兼容原有 danger 逻辑，同时支持显式 action.divider
             if (action.divider || (index < actions.length - 1 && actions[index + 1].danger)) {
                 html += '<div class="context-menu-divider"></div>';
             }
@@ -97,30 +118,17 @@ class ContextMenu {
     }
 
     bindMenuEvents() {
-        // mousedown + stopPropagation：先于 document 关闭逻辑，避开 Shadow DOM 误判
-        this.$el.on('mousedown', '[data-key]', (e) => {
-            if (e.button !== 0) return;
-            e.preventDefault();
-            e.stopPropagation();
+        const root = this.$el[0];
+        root.addEventListener('pointerdown', this._onItemPointerDown);
 
-            const key = $(e.currentTarget).attr('data-key');
-            const item = this.findActionByKey(this.currentActions, key);
-            const fn = item?.action;
-            this.hide();
-            fn?.();
-        });
-
-        // 动态处理子菜单溢出问题
         this.$el.on('mouseenter', '.has-children', function () {
             const $submenu = $(this).children('.context-menu');
             if (!$submenu.length) return;
 
-            // 重置样式以获取真实布局尺寸
             $submenu.css({ left: '', right: '', top: '', bottom: '' });
 
             const rect = $submenu[0].getBoundingClientRect();
             const styles = {};
-
             if (rect.right > window.innerWidth) {
                 styles.left = 'auto';
                 styles.right = '100%';
@@ -129,7 +137,6 @@ class ContextMenu {
                 styles.top = 'auto';
                 styles.bottom = '0';
             }
-            
             $submenu.css(styles);
         });
     }
@@ -143,12 +150,9 @@ class ContextMenu {
 
         for (const i of parts) {
             action = list[i];
-            if (!action) {
-                return null;
-            }
+            if (!action) return null;
             list = action.children || [];
         }
-
         return action;
     }
 
@@ -164,20 +168,19 @@ class ContextMenu {
         if (top + rect.height > window.innerHeight) {
             top = Math.max(8, window.innerHeight - rect.height - 8);
         }
-        if (left < 0) {
-            left = 8;
-        }
-        if (top < 0) {
-            top = 8;
-        }
+        if (left < 0) left = 8;
+        if (top < 0) top = 8;
 
         el.style.left = `${left}px`;
         el.style.top = `${top}px`;
     }
 
     hide() {
+        document.removeEventListener('pointerdown', this._onDocPointerDown, true);
+        document.removeEventListener('keydown', this._onKeyDown, true);
         $(document).off('.contextmenu');
         if (this.$el) {
+            this.$el[0]?.removeEventListener('pointerdown', this._onItemPointerDown);
             this.$el.remove();
             this.$el = null;
         }
